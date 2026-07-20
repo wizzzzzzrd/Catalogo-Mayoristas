@@ -1,0 +1,276 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  TENANT_ADMIN
+  STAFF
+  CLIENT
+}
+
+enum CustomerType {
+  GUEST
+  REGULAR
+  WHOLESALE
+  VIP
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  PAYMENT_IN_REVIEW
+  PREPARING
+  READY_FOR_PICKUP
+  SHIPPED
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  TRANSFER
+  CASH_ON_DELIVERY
+  LAYAWAY
+  CARD_OFFLINE
+}
+
+enum InventoryMode {
+  TRACKED
+  UNLIMITED
+}
+
+enum ProductUnitType {
+  PIECE
+  BOX
+}
+
+enum InventoryPolicy {
+  HYBRID
+  TRACKED
+  UNLIMITED
+}
+
+model Tenant {
+  id               String          @id @default(uuid())
+  name             String
+  slug             String          @unique
+  whatsappNumber   String?
+  announcementText String?
+  inventoryPolicy  InventoryPolicy @default(HYBRID)
+  paymentConfig    Json?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  
+  users         User[]
+  categories    Category[]
+  products      Product[]
+  clients       Client[]
+  orders        Order[]
+  deliverySlots DeliverySlot[]
+  variantGroups VariantGroup[]
+}
+
+model User {
+  id           String   @id @default(uuid())
+  tenantId     String
+  tenant       Tenant   @relation(fields: [tenantId], references: [id])
+  email        String
+  passwordHash String
+  name         String
+  role         UserRole
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  client Client?
+
+  @@unique([tenantId, email])
+  @@index([tenantId])
+}
+
+model Category {
+  id                   String         @id @default(uuid())
+  tenantId             String
+  tenant               Tenant         @relation(fields: [tenantId], references: [id])
+  name                 String
+  parentId             String?
+  parent               Category?      @relation("CategoryToSubcategory", fields: [parentId], references: [id])
+  children             Category[]     @relation("CategoryToSubcategory")
+  defaultInventoryMode InventoryMode?
+  isActive             Boolean        @default(true)
+
+  products      Product[]
+  variantGroups VariantGroup[]
+
+  @@index([tenantId])
+}
+
+model VariantGroup {
+  id         String   @id @default(uuid())
+  tenantId   String
+  tenant     Tenant   @relation(fields: [tenantId], references: [id])
+  categoryId String
+  category   Category @relation(fields: [categoryId], references: [id])
+  name       String
+  createdAt  DateTime @default(now())
+
+  options VariantOption[]
+
+  @@index([tenantId])
+  @@index([categoryId])
+}
+
+model VariantOption {
+  id             String       @id @default(uuid())
+  variantGroupId String
+  variantGroup   VariantGroup @relation(fields: [variantGroupId], references: [id])
+  value          String
+  position       Int          @default(0)
+
+  productVariants   ProductVariant[]
+  orderItemVariants OrderItemVariant[]
+
+  @@index([variantGroupId])
+}
+
+model Product {
+  id                    String          @id @default(uuid())
+  tenantId              String
+  tenant                Tenant          @relation(fields: [tenantId], references: [id])
+  categoryId            String?
+  category              Category?       @relation(fields: [categoryId], references: [id])
+  sku                   String
+  title                 String
+  description           String?
+  basePrice             Decimal         @db.Decimal(10, 2)
+  moqQuantity           Int             @default(1)
+  unitType              ProductUnitType @default(PIECE)
+  piecesPerBox          Int?
+  volumeDiscounts       Json?
+  customerTypeDiscounts Json?
+  visibleTo             CustomerType[]
+  inventoryMode         InventoryMode   @default(UNLIMITED)
+  stockQuantity         Int?
+  color                 String?
+  colorHex              String?
+  colorGroupId          String?
+  isActive              Boolean         @default(true)
+  createdAt             DateTime        @default(now())
+
+  images     ProductImage[]
+  orderItems OrderItem[]
+  variants   ProductVariant[]
+
+  @@unique([tenantId, sku])
+  @@index([tenantId])
+  @@index([colorGroupId])
+}
+
+model ProductVariant {
+  id              String        @id @default(uuid())
+  productId       String
+  product         Product       @relation(fields: [productId], references: [id])
+  variantOptionId String
+  variantOption   VariantOption @relation(fields: [variantOptionId], references: [id])
+  isActive        Boolean       @default(true)
+
+  @@unique([productId, variantOptionId])
+  @@index([productId])
+}
+
+model ProductImage {
+  id        String  @id @default(uuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+  url       String
+  position  Int     @default(0)
+}
+
+model Client {
+  id             String       @id @default(uuid())
+  tenantId       String
+  tenant         Tenant       @relation(fields: [tenantId], references: [id])
+  userId         String?      @unique
+  user           User?        @relation(fields: [userId], references: [id])
+  name           String
+  phone          String
+  customerType   CustomerType @default(REGULAR)
+  layawayEnabled Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+
+  orders Order[]
+
+  @@index([tenantId])
+}
+
+model DeliverySlot {
+  id        String   @id @default(uuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id])
+  label     String
+  dayOfWeek Int
+  startTime String
+  endTime   String
+  isActive  Boolean  @default(true)
+
+  orders Order[]
+
+  @@index([tenantId])
+}
+
+enum OrderFlowType {
+  PAYMENT_FIRST
+  PACK_FIRST
+}
+
+model Order {
+  id              String        @id @default(uuid())
+  tenantId        String
+  tenant          Tenant        @relation(fields: [tenantId], references: [id])
+  clientId        String
+  client          Client        @relation(fields: [clientId], references: [id])
+  status          OrderStatus   @default(PENDING_PAYMENT)
+  flowType        OrderFlowType @default(PAYMENT_FIRST)
+  paymentMethod   PaymentMethod
+  deliverySlotId  String?
+  deliverySlot    DeliverySlot? @relation(fields: [deliverySlotId], references: [id])
+  totalAmount     Decimal       @db.Decimal(10, 2)
+  paidAmount      Decimal       @default(0) @db.Decimal(10, 2)
+  rejectionReason String?
+  paymentDeadline DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  items OrderItem[]
+
+  @@index([tenantId])
+  @@index([clientId])
+}
+
+
+model OrderItem {
+  id             String   @id @default(uuid())
+  orderId        String
+  order          Order    @relation(fields: [orderId], references: [id])
+  productId      String
+  product        Product  @relation(fields: [productId], references: [id])
+  quantity       Int
+  unitPrice      Decimal  @db.Decimal(10, 2)
+  packedQuantity Int?
+
+  variants OrderItemVariant[]
+}
+
+model OrderItemVariant {
+  id              String        @id @default(uuid())
+  orderItemId     String
+  orderItem       OrderItem     @relation(fields: [orderItemId], references: [id])
+  variantOptionId String
+  variantOption   VariantOption @relation(fields: [variantOptionId], references: [id])
+
+  @@unique([orderItemId, variantOptionId])
+  @@index([orderItemId])
+}
